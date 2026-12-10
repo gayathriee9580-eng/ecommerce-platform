@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { ORDER_STATUSES, PAYMENT_STATUSES } from '../models/Order.js';
 import { USER_ROLES } from '../models/User.js';
 import AppError from './AppError.js';
 
@@ -283,6 +284,68 @@ export function validateRazorpayVerifyInput(body) {
   }
 
   return { razorpayOrderId, razorpayPaymentId, razorpaySignature };
+}
+
+/**
+ * Validates pagination query parameters (page and limit).
+ * @param {Record<string, unknown>} query
+ * @returns {{ page: number, limit: number }}
+ */
+export function validatePaginationQuery(query) {
+  const page = query?.page !== undefined ? Number(query.page) : 1;
+  if (!Number.isInteger(page) || page < 1) {
+    throw new AppError('page must be a positive integer.', 400);
+  }
+
+  const limit = query?.limit !== undefined ? Number(query.limit) : 10;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new AppError('limit must be an integer between 1 and 100.', 400);
+  }
+
+  return { page, limit };
+}
+
+/**
+ * Validates order status update payload against ORDER_STATUSES.
+ * @param {Record<string, unknown>} body
+ * @returns {string}
+ */
+export function validateOrderStatusInput(body) {
+  const rawStatus = body?.orderStatus ?? body?.status;
+  const orderStatus = typeof rawStatus === 'string' ? rawStatus.trim().toLowerCase() : '';
+
+  if (!ORDER_STATUSES.includes(orderStatus)) {
+    throw new AppError(`orderStatus must be one of: ${ORDER_STATUSES.join(', ')}.`, 400);
+  }
+
+  return orderStatus;
+}
+
+/**
+ * Validates optional orderStatus and paymentStatus query filters.
+ * @param {Record<string, unknown>} query
+ * @returns {{ page: number, limit: number, orderStatus: string, paymentStatus: string }}
+ */
+export function validateOrderListQuery(query) {
+  const { page, limit } = validatePaginationQuery(query);
+  const rawOrderStatus = query?.status ?? query?.orderStatus;
+  const orderStatus =
+    typeof rawOrderStatus === 'string' ? rawOrderStatus.trim().toLowerCase() : '';
+  const paymentStatus =
+    typeof query?.paymentStatus === 'string' ? query.paymentStatus.trim().toLowerCase() : '';
+
+  if (orderStatus && !ORDER_STATUSES.includes(orderStatus)) {
+    throw new AppError(`Invalid order status filter. Allowed: ${ORDER_STATUSES.join(', ')}.`, 400);
+  }
+
+  if (paymentStatus && !PAYMENT_STATUSES.includes(paymentStatus)) {
+    throw new AppError(
+      `Invalid payment status filter. Allowed: ${PAYMENT_STATUSES.join(', ')}.`,
+      400
+    );
+  }
+
+  return { page, limit, orderStatus, paymentStatus };
 }
 
 /**

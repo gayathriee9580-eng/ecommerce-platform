@@ -143,6 +143,12 @@ export default function CartPage() {
                 <span className="font-mono font-medium">{confirmedOrder.razorpayPaymentId}</span> —
                 Total paid: <span className="font-semibold">{formatCurrency(confirmedOrder.totalAmount)}</span>
               </p>
+              <Link
+                to={`/orders/${confirmedOrder._id}`}
+                className="mt-1 inline-block font-semibold text-emerald-800 underline hover:text-emerald-950"
+              >
+                View Order Details
+              </Link>
             </div>
           </div>
         </div>

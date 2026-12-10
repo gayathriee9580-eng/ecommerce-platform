@@ -1,11 +1,14 @@
 import express from 'express';
 import cors from 'cors';
 import { env } from './config/env.js';
+import adminRoutes from './routes/adminRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import cartRoutes from './routes/cartRoutes.js';
 import healthRoutes from './routes/healthRoutes.js';
+import orderRoutes from './routes/orderRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
 import productRoutes from './routes/productRoutes.js';
+import salesRoutes from './routes/salesRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import wishlistRoutes from './routes/wishlistRoutes.js';
 import { errorHandler, notFound } from './middleware/errorMiddleware.js';
@@ -32,6 +35,9 @@ export function createApp() {
   app.use('/api/wishlist', wishlistRoutes);
   app.use('/api/cart', cartRoutes);
   app.use('/api/payments', paymentRoutes);
+  app.use('/api/orders', orderRoutes);
+  app.use('/api/admin', adminRoutes);
+  app.use('/api/sales', salesRoutes);
   app.use('/api/users', userRoutes);
 
   app.use(notFound);

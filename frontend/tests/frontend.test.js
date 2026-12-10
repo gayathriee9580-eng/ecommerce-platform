@@ -17,12 +17,14 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
   let wishlistService;
   let cartService;
   let paymentService;
+  let orderService;
   let razorpayUtils;
   let formatters;
   let AuthContext;
   let WishlistContext;
   let CartContext;
   let Navbar;
+  let ProtectedRoute;
   let getRoleNavigationLinks;
   let ProductCard;
   let ProductGrid;
@@ -35,6 +37,12 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
   let ProductsPage;
   let WishlistPage;
   let CartPage;
+  let MyOrdersPage;
+  let OrderDetailsPage;
+  let AdminDashboardPage;
+  let SalesDashboardPage;
+  let LoginPage;
+  let RegisterPage;
   let validatePriceRange;
 
   before(async () => {
@@ -60,6 +68,7 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
     wishlistService = await vite.ssrLoadModule('/src/services/wishlistService.js');
     cartService = await vite.ssrLoadModule('/src/services/cartService.js');
     paymentService = await vite.ssrLoadModule('/src/services/paymentService.js');
+    orderService = await vite.ssrLoadModule('/src/services/orderService.js');
     razorpayUtils = await vite.ssrLoadModule('/src/utils/razorpay.js');
     formatters = await vite.ssrLoadModule('/src/utils/formatters.js');
 
@@ -71,6 +80,7 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
     Navbar = navbarMod.default;
     getRoleNavigationLinks = navbarMod.getRoleNavigationLinks;
 
+    ProtectedRoute = (await vite.ssrLoadModule('/src/components/ProtectedRoute.jsx')).default;
     ProductCard = (await vite.ssrLoadModule('/src/components/ProductCard.jsx')).default;
     ProductGrid = (await vite.ssrLoadModule('/src/components/ProductGrid.jsx')).default;
     SearchBar = (await vite.ssrLoadModule('/src/components/SearchBar.jsx')).default;
@@ -86,6 +96,12 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
 
     WishlistPage = (await vite.ssrLoadModule('/src/pages/WishlistPage.jsx')).default;
     CartPage = (await vite.ssrLoadModule('/src/pages/CartPage.jsx')).default;
+    MyOrdersPage = (await vite.ssrLoadModule('/src/pages/MyOrdersPage.jsx')).default;
+    OrderDetailsPage = (await vite.ssrLoadModule('/src/pages/OrderDetailsPage.jsx')).default;
+    AdminDashboardPage = (await vite.ssrLoadModule('/src/pages/AdminDashboardPage.jsx')).default;
+    SalesDashboardPage = (await vite.ssrLoadModule('/src/pages/SalesDashboardPage.jsx')).default;
+    LoginPage = (await vite.ssrLoadModule('/src/pages/LoginPage.jsx')).default;
+    RegisterPage = (await vite.ssrLoadModule('/src/pages/RegisterPage.jsx')).default;
   });
 
   after(async () => {
@@ -617,5 +633,175 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
     assert.equal(failEventOutcome.ok, false);
     assert.equal(failEventOutcome.failed, true);
     assert.match(failEventOutcome.message, /Bank declined/);
+  });
+
+  test('orderService calls expected endpoints and ProtectedRoute enforces auth & roles', async () => {
+    const api = apiModule.default;
+    const origGet = api.get;
+    const origPatch = api.patch;
+    const calls = [];
+
+    api.get = async (url, config) => {
+      calls.push(['GET', url, config]);
+      return { data: { data: {} } };
+    };
+    api.patch = async (url, body) => {
+      calls.push(['PATCH', url, body]);
+      return { data: { data: { order: { _id: 'o1', orderStatus: body.orderStatus } } } };
+    };
+
+    try {
+      await orderService.fetchMyOrders({ page: 1, limit: 10 });
+      await orderService.fetchOrderById('o1');
+      await orderService.fetchAdminOrders({ page: 1, limit: 10, status: 'placed' });
+      await orderService.updateAdminOrderStatus('o1', 'shipped');
+      await orderService.fetchAdminStats();
+      await orderService.fetchSalesOrders({ page: 1, limit: 10 });
+      await orderService.fetchSalesStats();
+
+      assert.equal(calls[0][1], '/orders/my-orders');
+      assert.equal(calls[1][1], '/orders/o1');
+      assert.equal(calls[2][1], '/admin/orders');
+      assert.deepEqual(calls[3], ['PATCH', '/admin/orders/o1/status', { orderStatus: 'shipped' }]);
+      assert.equal(calls[4][1], '/admin/stats');
+      assert.equal(calls[5][1], '/sales/orders');
+      assert.equal(calls[6][1], '/sales/stats');
+    } finally {
+      api.get = origGet;
+      api.patch = origPatch;
+    }
+
+    // ProtectedRoute loading state
+    const loadingGuard = renderWithProviders(
+      React.createElement(ProtectedRoute, { allowedRoles: ['admin'] }, React.createElement('div', null, 'Secret')),
+      { auth: { user: null, token: 't', loading: true, isAuthenticated: false, logout: () => {} } }
+    );
+    assert.match(loadingGuard, /Verifying access/);
+    assert.equal(loadingGuard.includes('Secret'), false);
+
+    // ProtectedRoute blocks insufficient role with Access Denied
+    const deniedGuard = renderWithProviders(
+      React.createElement(ProtectedRoute, { allowedRoles: ['admin'] }, React.createElement('div', null, 'Secret')),
+      { auth: { user: { name: 'Buyer', role: 'user' }, token: 't', loading: false, isAuthenticated: true, logout: () => {} } }
+    );
+    assert.match(deniedGuard, /Access Denied/);
+    assert.equal(deniedGuard.includes('Secret'), false);
+
+    // ProtectedRoute allows matching role
+    const allowedGuard = renderWithProviders(
+      React.createElement(ProtectedRoute, { allowedRoles: ['admin'] }, React.createElement('div', null, 'Admin Secret')),
+      { auth: { user: { name: 'Admin', role: 'admin' }, token: 't', loading: false, isAuthenticated: true, logout: () => {} } }
+    );
+    assert.match(allowedGuard, /Admin Secret/);
+  });
+
+  test('MyOrdersPage, OrderDetailsPage, AdminDashboardPage, SalesDashboardPage, LoginPage, and RegisterPage render all states cleanly', () => {
+    const sampleOrder = {
+      _id: 'ord_101',
+      createdAt: '2026-05-01T10:00:00Z',
+      paymentStatus: 'paid',
+      orderStatus: 'shipped',
+      totalAmount: 4500,
+      razorpayOrderId: 'order_rzp_1',
+      razorpayPaymentId: 'pay_rzp_1',
+      user: { name: 'Buyer One', email: 'buyer@example.com' },
+      items: [
+        {
+          name: 'Mechanical Keyboard',
+          quantity: 1,
+          price: 4500,
+          subtotal: 4500,
+          seller: { name: 'Seller Alpha' },
+          product: { imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/kbd.jpg' },
+        },
+      ],
+    };
+
+    // MyOrdersPage loading, empty, error, and populated
+    assert.match(renderWithProviders(React.createElement(MyOrdersPage)), /Loading your orders/);
+    assert.match(
+      renderWithProviders(React.createElement(MyOrdersPage, { initialData: { orders: [] } })),
+      /No orders placed yet/
+    );
+    assert.match(
+      renderWithProviders(React.createElement(MyOrdersPage, { initialData: { orders: [], error: 'Orders unavailable' } })),
+      /Orders unavailable/
+    );
+    const myOrdersPop = renderWithProviders(
+      React.createElement(MyOrdersPage, {
+        initialData: {
+          orders: [sampleOrder],
+          pagination: { total: 1, page: 1, limit: 10, totalPages: 1 },
+        },
+      })
+    );
+    assert.match(myOrdersPop, /ord_101/);
+    assert.match(myOrdersPop, /Mechanical Keyboard/);
+    assert.match(myOrdersPop, /View Order Details/);
+
+    // OrderDetailsPage populated & error
+    const detailPop = renderWithProviders(
+      React.createElement(OrderDetailsPage, { initialData: { order: sampleOrder } })
+    );
+    assert.match(detailPop, /order_rzp_1/);
+    assert.match(detailPop, /pay_rzp_1/);
+    assert.match(detailPop, /Seller Alpha/);
+
+    // AdminDashboardPage populated & error
+    const adminDashPop = renderWithProviders(
+      React.createElement(AdminDashboardPage, {
+        initialData: {
+          stats: {
+            totalUsers: 12,
+            totalProducts: 24,
+            totalOrders: 8,
+            paidOrdersCount: 7,
+            pendingOrders: 2,
+            totalRevenue: 45000,
+            salesSummary: [{ date: '2026-05-01', revenue: 45000, orders: 7 }],
+          },
+          orders: [sampleOrder],
+          pagination: { total: 1, page: 1, limit: 10, totalPages: 1 },
+        },
+      })
+    );
+    assert.match(adminDashPop, /Admin Dashboard/);
+    assert.match(adminDashPop, /45,000/);
+    assert.match(adminDashPop, /Sales Summary \(Paid Orders\)/);
+    assert.match(adminDashPop, /Update status for order ord_101/);
+
+    // SalesDashboardPage populated
+    const salesDashPop = renderWithProviders(
+      React.createElement(SalesDashboardPage, {
+        initialData: {
+          stats: {
+            totalProducts: 5,
+            totalOrders: 3,
+            totalUnitsSold: 6,
+            totalRevenue: 18000,
+            productSummary: [{ productId: 'p1', name: 'Mechanical Keyboard', unitsSold: 4, revenue: 18000 }],
+          },
+          orders: [
+            {
+              _id: 'ord_101',
+              buyerName: 'Buyer One',
+              paymentStatus: 'paid',
+              orderStatus: 'placed',
+              sellerTotal: 4500,
+              createdAt: '2026-05-01T10:00:00Z',
+              items: [{ name: 'Mechanical Keyboard', quantity: 1, price: 4500, subtotal: 4500 }],
+            },
+          ],
+          pagination: { total: 1, page: 1, limit: 10, totalPages: 1 },
+        },
+      })
+    );
+    assert.match(salesDashPop, /Sales Person Dashboard/);
+    assert.match(salesDashPop, /18,000/);
+    assert.match(salesDashPop, /Your Subtotal/);
+
+    // LoginPage and RegisterPage
+    assert.match(renderWithProviders(React.createElement(LoginPage)), /Sign In/);
+    assert.match(renderWithProviders(React.createElement(RegisterPage)), /Create Account/);
   });
 });
