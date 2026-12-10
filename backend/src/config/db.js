@@ -8,6 +8,37 @@ const READY_STATE_LABELS = {
   3: 'disconnecting',
 };
 
+let listenersRegistered = false;
+
+/**
+ * Redacts embedded credentials from MongoDB connection strings in error messages.
+ * @param {unknown} error
+ * @returns {string}
+ */
+export function sanitizeDatabaseError(error) {
+  const rawMessage = error instanceof Error ? error.message : String(error || 'Unknown database error');
+  return rawMessage.replace(/(mongodb(?:\+srv)?:\/\/)([^@\s]+)@/gi, '$1***:***@');
+}
+
+/**
+ * Registers Mongoose connection lifecycle listeners once.
+ */
+function registerConnectionListeners() {
+  if (listenersRegistered) {
+    return;
+  }
+
+  mongoose.connection.on('error', (err) => {
+    console.error(`[DB] Runtime error: ${sanitizeDatabaseError(err)}`);
+  });
+
+  mongoose.connection.on('disconnected', () => {
+    console.warn('[DB] MongoDB disconnected.');
+  });
+
+  listenersRegistered = true;
+}
+
 /**
  * Returns the current MongoDB connection state reported by Mongoose.
  * @returns {{ status: string, host: string | null, name: string | null }}
@@ -30,8 +61,8 @@ export function getDatabaseStatus() {
 }
 
 /**
- * Connects to MongoDB using MONGO_URI when configured.
- * Logs a clear warning if MONGO_URI is absent or throws on connection failure.
+ * Connects to MongoDB Atlas using MONGO_URI from environment configuration.
+ * Never logs connection URIs or credentials.
  * @returns {Promise<typeof mongoose | null>}
  */
 export async function connectDB() {
@@ -40,7 +71,30 @@ export async function connectDB() {
     return null;
   }
 
-  const conn = await mongoose.connect(env.mongoUri);
-  console.log(`[DB] MongoDB connected: ${conn.connection.host}`);
-  return conn;
+  mongoose.set('strictQuery', true);
+  registerConnectionListeners();
+
+  try {
+    const conn = await mongoose.connect(env.mongoUri, {
+      serverSelectionTimeoutMS: 5000,
+      socketTimeoutMS: 45000,
+      maxPoolSize: 10,
+    });
+
+    console.log(`[DB] MongoDB Atlas connected (database: ${conn.connection.name || 'default'})`);
+    return conn;
+  } catch (error) {
+    const safeMessage = sanitizeDatabaseError(error);
+    throw new Error(`MongoDB connection failed: ${safeMessage}`);
+  }
+}
+
+/**
+ * Closes the active Mongoose connection cleanly.
+ * @returns {Promise<void>}
+ */
+export async function disconnectDB() {
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.disconnect();
+  }
 }
