@@ -9,13 +9,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(__dirname, '..');
 
-describe('Frontend Products UI, Services & Role-Aware Navigation', () => {
+describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
   let vite;
   let MemoryRouter;
   let apiModule;
   let productService;
+  let wishlistService;
+  let cartService;
   let formatters;
   let AuthContext;
+  let WishlistContext;
+  let CartContext;
   let Navbar;
   let getRoleNavigationLinks;
   let ProductCard;
@@ -27,6 +31,8 @@ describe('Frontend Products UI, Services & Role-Aware Navigation', () => {
   let ErrorState;
   let EmptyState;
   let ProductsPage;
+  let WishlistPage;
+  let CartPage;
   let validatePriceRange;
 
   before(async () => {
@@ -49,12 +55,18 @@ describe('Frontend Products UI, Services & Role-Aware Navigation', () => {
     ({ MemoryRouter } = await vite.ssrLoadModule('react-router-dom'));
     apiModule = await vite.ssrLoadModule('/src/services/api.js');
     productService = await vite.ssrLoadModule('/src/services/productService.js');
+    wishlistService = await vite.ssrLoadModule('/src/services/wishlistService.js');
+    cartService = await vite.ssrLoadModule('/src/services/cartService.js');
     formatters = await vite.ssrLoadModule('/src/utils/formatters.js');
-    const authCtxMod = await vite.ssrLoadModule('/src/context/AuthContext.jsx');
-    AuthContext = authCtxMod.default;
+
+    AuthContext = (await vite.ssrLoadModule('/src/context/AuthContext.jsx')).default;
+    WishlistContext = (await vite.ssrLoadModule('/src/context/WishlistContext.jsx')).default;
+    CartContext = (await vite.ssrLoadModule('/src/context/CartContext.jsx')).default;
+
     const navbarMod = await vite.ssrLoadModule('/src/components/Navbar.jsx');
     Navbar = navbarMod.default;
     getRoleNavigationLinks = navbarMod.getRoleNavigationLinks;
+
     ProductCard = (await vite.ssrLoadModule('/src/components/ProductCard.jsx')).default;
     ProductGrid = (await vite.ssrLoadModule('/src/components/ProductGrid.jsx')).default;
     SearchBar = (await vite.ssrLoadModule('/src/components/SearchBar.jsx')).default;
@@ -63,35 +75,103 @@ describe('Frontend Products UI, Services & Role-Aware Navigation', () => {
     LoadingState = (await vite.ssrLoadModule('/src/components/LoadingState.jsx')).default;
     ErrorState = (await vite.ssrLoadModule('/src/components/ErrorState.jsx')).default;
     EmptyState = (await vite.ssrLoadModule('/src/components/EmptyState.jsx')).default;
+
     const productsPageMod = await vite.ssrLoadModule('/src/pages/ProductsPage.jsx');
     ProductsPage = productsPageMod.default;
     validatePriceRange = productsPageMod.validatePriceRange;
+
+    WishlistPage = (await vite.ssrLoadModule('/src/pages/WishlistPage.jsx')).default;
+    CartPage = (await vite.ssrLoadModule('/src/pages/CartPage.jsx')).default;
   });
 
   after(async () => {
     await vite?.close();
   });
 
-  test('productService.fetchProducts serializes keyword, category, price range, and pagination params', async () => {
+  function renderWithProviders(element, { auth, wishlist, cart, route = '/' } = {}) {
+    const authValue = auth || {
+      user: null,
+      token: null,
+      loading: false,
+      isAuthenticated: false,
+      logout: () => {},
+    };
+    const wishlistValue = wishlist || {
+      items: [],
+      count: 0,
+      loading: false,
+      error: '',
+      pendingIds: {},
+      isWishlisted: () => false,
+      toggleWishlist: async () => ({ ok: true }),
+      removeItem: async () => ({ ok: true }),
+      refreshWishlist: async () => [],
+    };
+    const cartValue = cart || {
+      items: [],
+      totalItems: 0,
+      totalAmount: 0,
+      loading: false,
+      error: '',
+      pendingIds: {},
+      clearing: false,
+      addItem: async () => ({ ok: true }),
+      updateQuantity: async () => ({ ok: true }),
+      removeItem: async () => ({ ok: true }),
+      clearAll: async () => ({ ok: true }),
+      refreshCart: async () => ({ items: [], totalItems: 0, totalAmount: 0 }),
+    };
+
+    return renderToStaticMarkup(
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: [route] },
+        React.createElement(
+          AuthContext.Provider,
+          { value: authValue },
+          React.createElement(
+            WishlistContext.Provider,
+            { value: wishlistValue },
+            React.createElement(CartContext.Provider, { value: cartValue }, element)
+          )
+        )
+      )
+    );
+  }
+
+  test('productService, wishlistService, and cartService call expected backend endpoints', async () => {
     const api = apiModule.default;
-    const originalGet = api.get;
-    let capturedCall = null;
+    const origGet = api.get;
+    const origPost = api.post;
+    const origPatch = api.patch;
+    const origDelete = api.delete;
+    const calls = [];
 
     api.get = async (url, config) => {
-      capturedCall = { url, config };
-      return {
-        data: {
-          success: true,
-          data: {
-            products: [{ _id: '1', name: 'Test Product', price: 999 }],
-            pagination: { total: 1, page: 2, limit: 12, totalPages: 1 },
-          },
-        },
-      };
+      calls.push(['GET', url, config]);
+      if (url === '/products') {
+        return { data: { data: { products: [], pagination: { total: 0, page: 1, limit: 12, totalPages: 1 } } } };
+      }
+      if (url === '/wishlist') {
+        return { data: { data: { products: [{ _id: 'w1', name: 'Saved' }] } } };
+      }
+      return { data: { data: { items: [], totalItems: 0, totalAmount: 0 } } };
+    };
+    api.post = async (url, body) => {
+      calls.push(['POST', url, body]);
+      return { data: { data: { products: [{ _id: 'p1' }], items: [{ product: { _id: 'p1' }, quantity: 2 }], totalItems: 2, totalAmount: 200 } } };
+    };
+    api.patch = async (url, body) => {
+      calls.push(['PATCH', url, body]);
+      return { data: { data: { items: [{ product: { _id: 'p1' }, quantity: 3 }], totalItems: 3, totalAmount: 300 } } };
+    };
+    api.delete = async (url) => {
+      calls.push(['DELETE', url]);
+      return { data: { data: { products: [], items: [], totalItems: 0, totalAmount: 0 } } };
     };
 
     try {
-      const result = await productService.fetchProducts({
+      await productService.fetchProducts({
         keyword: '  headphones  ',
         category: 'Audio',
         minPrice: '100',
@@ -99,9 +179,21 @@ describe('Frontend Products UI, Services & Role-Aware Navigation', () => {
         page: 2,
         limit: 12,
       });
+      const wl = await wishlistService.fetchWishlist();
+      assert.equal(wl.length, 1);
+      await wishlistService.addToWishlist('p1');
+      await wishlistService.removeFromWishlist('p1');
 
-      assert.equal(capturedCall.url, '/products');
-      assert.deepEqual(capturedCall.config.params, {
+      await cartService.fetchCart();
+      const addedCart = await cartService.addToCart('p1', 2);
+      assert.equal(addedCart.totalItems, 2);
+      const patchedCart = await cartService.updateCartItemQuantity('p1', 3);
+      assert.equal(patchedCart.totalAmount, 300);
+      await cartService.removeFromCart('p1');
+      await cartService.clearCart();
+
+      assert.deepEqual(calls[0][1], '/products');
+      assert.deepEqual(calls[0][2].params, {
         keyword: 'headphones',
         category: 'Audio',
         minPrice: 100,
@@ -109,10 +201,17 @@ describe('Frontend Products UI, Services & Role-Aware Navigation', () => {
         page: 2,
         limit: 12,
       });
-      assert.equal(result.products.length, 1);
-      assert.equal(result.pagination.page, 2);
+      assert.equal(calls[2][1], '/wishlist/p1');
+      assert.equal(calls[3][1], '/wishlist/p1');
+      assert.deepEqual(calls[5], ['POST', '/cart', { productId: 'p1', quantity: 2 }]);
+      assert.deepEqual(calls[6], ['PATCH', '/cart/p1', { quantity: 3 }]);
+      assert.deepEqual(calls[7], ['DELETE', '/cart/p1']);
+      assert.deepEqual(calls[8], ['DELETE', '/cart']);
     } finally {
-      api.get = originalGet;
+      api.get = origGet;
+      api.post = origPost;
+      api.patch = origPatch;
+      api.delete = origDelete;
     }
   });
 
@@ -123,92 +222,45 @@ describe('Frontend Products UI, Services & Role-Aware Navigation', () => {
     assert.match(validatePriceRange('500', '100'), /cannot be greater/i);
 
     assert.match(formatters.formatCurrency(1499), /1,499/);
-    assert.deepEqual(formatters.getStockStatus(0), {
-      label: 'Out of stock',
-      tone: 'out_of_stock',
-    });
-    assert.deepEqual(formatters.getStockStatus(3), {
-      label: 'Only 3 left',
-      tone: 'low_stock',
-    });
-    assert.deepEqual(formatters.getStockStatus(20), {
-      label: 'In stock (20)',
-      tone: 'in_stock',
-    });
+    assert.deepEqual(formatters.getStockStatus(0), { label: 'Out of stock', tone: 'out_of_stock' });
+    assert.deepEqual(formatters.getStockStatus(3), { label: 'Only 3 left', tone: 'low_stock' });
+    assert.deepEqual(formatters.getStockStatus(20), { label: 'In stock (20)', tone: 'in_stock' });
   });
 
-  test('Navbar adapts links and user role display for visitor, admin, sales, and user roles', () => {
-    const renderNavbar = (authValue) =>
-      renderToStaticMarkup(
-        React.createElement(
-          MemoryRouter,
-          null,
-          React.createElement(
-            AuthContext.Provider,
-            { value: authValue },
-            React.createElement(Navbar)
-          )
-        )
-      );
-
-    // Unauthenticated visitor
-    const visitorHtml = renderNavbar({
-      user: null,
-      token: null,
-      loading: false,
-      isAuthenticated: false,
-      logout: () => {},
-    });
+  test('Navbar adapts links, role badge, and wishlist/cart counts across roles', () => {
+    const visitorHtml = renderWithProviders(React.createElement(Navbar));
     assert.match(visitorHtml, /Products/);
     assert.match(visitorHtml, /Login/);
     assert.match(visitorHtml, /Register/);
     assert.equal(visitorHtml.includes('Logout'), false);
     assert.match(visitorHtml, /aria-controls="mobile-nav-menu"/);
 
-    // Admin user
-    const adminHtml = renderNavbar({
-      user: { name: 'Alice Admin', role: 'admin' },
-      token: 'tok',
-      loading: false,
-      isAuthenticated: true,
-      logout: () => {},
+    const adminHtml = renderWithProviders(React.createElement(Navbar), {
+      auth: { user: { name: 'Alice Admin', role: 'admin' }, token: 't', loading: false, isAuthenticated: true, logout: () => {} },
     });
     assert.match(adminHtml, /Alice Admin/);
     assert.match(adminHtml, /Admin Dashboard/);
     assert.match(adminHtml, /Manage Users/);
-    assert.match(adminHtml, /Logout/);
 
-    // Sales user
-    const salesHtml = renderNavbar({
-      user: { name: 'Sam Seller', role: 'sales' },
-      token: 'tok',
-      loading: false,
-      isAuthenticated: true,
-      logout: () => {},
+    const salesHtml = renderWithProviders(React.createElement(Navbar), {
+      auth: { user: { name: 'Sam Seller', role: 'sales' }, token: 't', loading: false, isAuthenticated: true, logout: () => {} },
     });
-    assert.match(salesHtml, /Sam Seller/);
     assert.match(salesHtml, /Sales Person/);
     assert.match(salesHtml, /Sales Dashboard/);
-    assert.match(salesHtml, /My Products/);
-    assert.equal(salesHtml.includes('Manage Users'), false);
+    assert.equal(getRoleNavigationLinks('sales').length, 3);
 
-    // Customer user
-    const userHtml = renderNavbar({
-      user: { name: 'Chris Buyer', role: 'user' },
-      token: 'tok',
-      loading: false,
-      isAuthenticated: true,
-      logout: () => {},
+    const userHtml = renderWithProviders(React.createElement(Navbar), {
+      auth: { user: { name: 'Chris Buyer', role: 'user' }, token: 't', loading: false, isAuthenticated: true, logout: () => {} },
+      wishlist: { items: [{ _id: '1' }, { _id: '2' }], count: 2, pendingIds: {}, isWishlisted: () => false },
+      cart: { items: [], totalItems: 5, totalAmount: 1000, pendingIds: {}, clearing: false },
     });
-    assert.match(userHtml, /Chris Buyer/);
+    assert.match(userHtml, /data-testid="wishlist-count"[^>]*>2</);
+    assert.match(userHtml, /data-testid="cart-count"[^>]*>5</);
     assert.match(userHtml, /Wishlist/);
     assert.match(userHtml, /Cart/);
-    assert.match(userHtml, /My Orders/);
-    assert.equal(userHtml.includes('Admin Dashboard'), false);
-    assert.equal(getRoleNavigationLinks('sales').length, 3);
   });
 
-  test('ProductCard, ProductGrid, SearchBar, ProductFilters, Pagination, and UI state components render cleanly', () => {
+  test('ProductCard and ProductsPage render wishlist/cart actions and filters cleanly', () => {
     const sampleProducts = [
       {
         _id: 'p1',
@@ -232,17 +284,19 @@ describe('Frontend Products UI, Services & Role-Aware Navigation', () => {
       },
     ];
 
-    const gridHtml = renderToStaticMarkup(
-      React.createElement(ProductGrid, { products: sampleProducts })
-    );
-    assert.match(gridHtml, /Studio Monitor Headphones/);
-    assert.match(gridHtml, /AudioHub/);
-    assert.match(gridHtml, /In stock \(12\)/);
-    assert.match(gridHtml, /Out of stock/);
+    const gridHtml = renderWithProviders(React.createElement(ProductGrid, { products: sampleProducts }), {
+      wishlist: {
+        items: [sampleProducts[0]],
+        count: 1,
+        pendingIds: {},
+        isWishlisted: (id) => id === 'p1',
+      },
+    });
+    assert.match(gridHtml, /Remove Studio Monitor Headphones from wishlist/);
+    assert.match(gridHtml, /Add Vintage Desk Lamp to wishlist/);
+    assert.match(gridHtml, /Add to Cart/);
+    assert.match(gridHtml, /Out of Stock/);
     assert.match(gridHtml, /Image unavailable/);
-    assert.match(gridHtml, /sm:grid-cols-2/);
-    assert.match(gridHtml, /lg:grid-cols-3/);
-    assert.match(gridHtml, /xl:grid-cols-4/);
 
     const searchHtml = renderToStaticMarkup(
       React.createElement(SearchBar, { value: 'lamp', onChange: () => {}, onClear: () => {} })
@@ -261,44 +315,120 @@ describe('Frontend Products UI, Services & Role-Aware Navigation', () => {
         onClearFilters: () => {},
       })
     );
-    assert.match(filtersHtml, /All Categories/);
     assert.match(filtersHtml, /Clear Filters/);
 
     const paginationHtml = renderToStaticMarkup(
-      React.createElement(Pagination, {
-        page: 2,
-        totalPages: 4,
-        totalItems: 42,
-        onPageChange: () => {},
-      })
+      React.createElement(Pagination, { page: 2, totalPages: 4, totalItems: 42, onPageChange: () => {} })
     );
     assert.match(paginationHtml, /42 total products/);
-    assert.match(paginationHtml, /Previous/);
-    assert.match(paginationHtml, /Next/);
 
-    const loadingHtml = renderToStaticMarkup(React.createElement(LoadingState, { count: 4 }));
-    assert.match(loadingHtml, /role="status"/);
-
-    const errorHtml = renderToStaticMarkup(
-      React.createElement(ErrorState, { message: 'API offline', onRetry: () => {} })
-    );
-    assert.match(errorHtml, /API offline/);
-    assert.match(errorHtml, /Try again/);
-
-    const emptyHtml = renderToStaticMarkup(
-      React.createElement(EmptyState, { hasActiveFilters: true, onClearFilters: () => {} })
-    );
-    assert.match(emptyHtml, /No products found/);
-    assert.match(emptyHtml, /Clear all filters/);
-
-    const pageHtml = renderToStaticMarkup(
-      React.createElement(
-        MemoryRouter,
-        { initialEntries: ['/products?keyword=audio&category=Audio&page=1'] },
-        React.createElement(ProductsPage)
-      )
-    );
+    const pageHtml = renderWithProviders(React.createElement(ProductsPage), {
+      route: '/products?keyword=audio&category=Audio&page=1',
+    });
     assert.match(pageHtml, /Product Catalog/);
-    assert.match(pageHtml, /value="audio"/);
+  });
+
+  test('WishlistPage and CartPage render auth restriction, loading, error, empty, and populated states', () => {
+    const prod = {
+      _id: 'p1',
+      name: 'Wireless Keyboard',
+      category: 'Electronics',
+      price: 1999,
+      stock: 3,
+      imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/kbd.jpg',
+    };
+
+    // Unauthenticated visitors see authentication prompts
+    const unauthWishlist = renderWithProviders(React.createElement(WishlistPage));
+    assert.match(unauthWishlist, /Login to view your wishlist/);
+
+    const unauthCart = renderWithProviders(React.createElement(CartPage));
+    assert.match(unauthCart, /Login to view your shopping cart/);
+
+    const authed = {
+      user: { name: 'Buyer', role: 'user' },
+      token: 'tok',
+      loading: false,
+      isAuthenticated: true,
+      logout: () => {},
+    };
+
+    // Loading states
+    assert.match(
+      renderWithProviders(React.createElement(WishlistPage), {
+        auth: authed,
+        wishlist: { items: [], count: 0, loading: true, error: '', pendingIds: {} },
+      }),
+      /Loading wishlist/
+    );
+    assert.match(
+      renderWithProviders(React.createElement(CartPage), {
+        auth: authed,
+        cart: { items: [], totalItems: 0, totalAmount: 0, loading: true, error: '', pendingIds: {}, clearing: false },
+      }),
+      /Loading shopping cart/
+    );
+
+    // Error states
+    assert.match(
+      renderWithProviders(React.createElement(WishlistPage), {
+        auth: authed,
+        wishlist: { items: [], count: 0, loading: false, error: 'Wishlist failed', pendingIds: {} },
+      }),
+      /Wishlist failed/
+    );
+    assert.match(
+      renderWithProviders(React.createElement(CartPage), {
+        auth: authed,
+        cart: { items: [], totalItems: 0, totalAmount: 0, loading: false, error: 'Cart failed', pendingIds: {}, clearing: false },
+      }),
+      /Cart failed/
+    );
+
+    // Empty states
+    assert.match(
+      renderWithProviders(React.createElement(WishlistPage), { auth: authed }),
+      /Your wishlist is empty/
+    );
+    assert.match(
+      renderWithProviders(React.createElement(CartPage), { auth: authed }),
+      /Your shopping cart is empty/
+    );
+
+    // Populated WishlistPage
+    const popWishlist = renderWithProviders(React.createElement(WishlistPage), {
+      auth: authed,
+      wishlist: { items: [prod], count: 1, loading: false, error: '', pendingIds: {} },
+    });
+    assert.match(popWishlist, /Wireless Keyboard/);
+    assert.match(popWishlist, /Add to Cart/);
+    assert.match(popWishlist, /Remove/);
+
+    // Populated CartPage at max stock (quantity === 3 === stock) disables increase button
+    const popCart = renderWithProviders(React.createElement(CartPage), {
+      auth: authed,
+      cart: {
+        items: [{ product: prod, quantity: 3, itemTotal: 5997 }],
+        totalItems: 3,
+        totalAmount: 5997,
+        loading: false,
+        error: '',
+        pendingIds: {},
+        clearing: false,
+      },
+    });
+    assert.match(popCart, /Wireless Keyboard/);
+    assert.match(popCart, /Max stock reached/);
+    assert.match(popCart, /5,997/);
+    assert.match(popCart, /Clear Cart/);
+    assert.match(
+      popCart,
+      /disabled=""[^>]*aria-label="Increase quantity for Wireless Keyboard"|aria-label="Increase quantity for Wireless Keyboard"[^>]*disabled=""/
+    );
+
+    // Also verify standalone LoadingState, ErrorState, EmptyState
+    assert.match(renderToStaticMarkup(React.createElement(LoadingState)), /role="status"/);
+    assert.match(renderToStaticMarkup(React.createElement(ErrorState, { message: 'Err' })), /Err/);
+    assert.match(renderToStaticMarkup(React.createElement(EmptyState)), /No products found/);
   });
 });

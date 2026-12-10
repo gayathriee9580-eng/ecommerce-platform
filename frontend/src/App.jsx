@@ -1,8 +1,12 @@
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext.jsx';
+import { CartProvider } from './context/CartContext.jsx';
+import { WishlistProvider } from './context/WishlistContext.jsx';
 import MainLayout from './layouts/MainLayout.jsx';
+import CartPage from './pages/CartPage.jsx';
 import HomePage from './pages/HomePage.jsx';
 import ProductsPage from './pages/ProductsPage.jsx';
+import WishlistPage from './pages/WishlistPage.jsx';
 
 function RouteUnavailablePage() {
   return (
@@ -23,20 +27,26 @@ function RouteUnavailablePage() {
 }
 
 /**
- * Root application router wrapped with authentication context.
+ * Root application router wrapped with auth, wishlist, and cart providers.
  */
 export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <MainLayout>
-          <Routes>
-            <Route path="/" element={<ProductsPage />} />
-            <Route path="/products" element={<ProductsPage />} />
-            <Route path="/system-status" element={<HomePage />} />
-            <Route path="*" element={<RouteUnavailablePage />} />
-          </Routes>
-        </MainLayout>
+        <WishlistProvider>
+          <CartProvider>
+            <MainLayout>
+              <Routes>
+                <Route path="/" element={<ProductsPage />} />
+                <Route path="/products" element={<ProductsPage />} />
+                <Route path="/wishlist" element={<WishlistPage />} />
+                <Route path="/cart" element={<CartPage />} />
+                <Route path="/system-status" element={<HomePage />} />
+                <Route path="*" element={<RouteUnavailablePage />} />
+              </Routes>
+            </MainLayout>
+          </CartProvider>
+        </WishlistProvider>
       </AuthProvider>
     </BrowserRouter>
   );

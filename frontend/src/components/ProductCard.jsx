@@ -1,5 +1,8 @@
-import { useState } from 'react';
-import { ImageOff, Store, Tag } from 'lucide-react';
+import { useContext, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Heart, ImageOff, ShoppingCart, Store, Tag } from 'lucide-react';
+import CartContext from '../context/CartContext.jsx';
+import WishlistContext from '../context/WishlistContext.jsx';
 import { formatCurrency, getStockStatus } from '../utils/formatters.js';
 
 const STOCK_BADGE_CLASSES = {
@@ -10,10 +13,14 @@ const STOCK_BADGE_CLASSES = {
 
 /**
  * Displays a single product card with responsive image fallback, price,
- * category, stock badge, and seller attribution.
+ * category, stock badge, seller attribution, and wishlist/cart actions.
  */
 export default function ProductCard({ product }) {
   const [imageError, setImageError] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+
+  const wishlistCtx = useContext(WishlistContext);
+  const cartCtx = useContext(CartContext);
 
   const stockInfo = getStockStatus(product.stock);
   const badgeStyle = STOCK_BADGE_CLASSES[stockInfo.tone];
@@ -22,6 +29,27 @@ export default function ProductCard({ product }) {
       ? product.seller.name
       : 'Verified Seller';
   const showImage = Boolean(product.imageUrl) && !imageError;
+
+  const wishlisted = wishlistCtx?.isWishlisted ? wishlistCtx.isWishlisted(product._id) : false;
+  const wishlistPending = Boolean(wishlistCtx?.pendingIds?.[product._id]);
+  const cartPending = Boolean(cartCtx?.pendingIds?.[product._id] || cartCtx?.clearing);
+  const isOutOfStock = Number(product.stock) <= 0;
+
+  async function handleWishlistClick() {
+    if (!wishlistCtx?.toggleWishlist) return;
+    const result = await wishlistCtx.toggleWishlist(product._id);
+    if (!result.pending) {
+      setFeedback(result);
+    }
+  }
+
+  async function handleAddToCart() {
+    if (!cartCtx?.addItem) return;
+    const result = await cartCtx.addItem(product._id, 1);
+    if (!result.pending) {
+      setFeedback(result);
+    }
+  }
 
   return (
     <article className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs transition duration-200 hover:-translate-y-0.5 hover:shadow-md">
@@ -48,6 +76,21 @@ export default function ProductCard({ product }) {
           <Tag className="h-3 w-3 text-indigo-600" aria-hidden="true" />
           {product.category}
         </span>
+
+        <button
+          type="button"
+          onClick={handleWishlistClick}
+          disabled={wishlistPending}
+          aria-pressed={wishlisted}
+          aria-label={wishlisted ? `Remove ${product.name} from wishlist` : `Add ${product.name} to wishlist`}
+          className={`absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full shadow-xs transition focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-60 ${
+            wishlisted
+              ? 'bg-rose-500 text-white hover:bg-rose-600'
+              : 'bg-white/90 text-slate-600 hover:bg-white hover:text-rose-500'
+          }`}
+        >
+          <Heart className={`h-4 w-4 ${wishlisted ? 'fill-current' : ''}`} aria-hidden="true" />
+        </button>
       </div>
 
       <div className="flex flex-1 flex-col justify-between p-4">
@@ -76,6 +119,37 @@ export default function ProductCard({ product }) {
             <Store className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
             <span className="truncate">Sold by {sellerName}</span>
           </div>
+
+          <button
+            type="button"
+            onClick={handleAddToCart}
+            disabled={isOutOfStock || cartPending}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-1"
+          >
+            <ShoppingCart className="h-4 w-4" aria-hidden="true" />
+            {isOutOfStock ? 'Out of Stock' : cartPending ? 'Adding...' : 'Add to Cart'}
+          </button>
+
+          {feedback && (
+            <div
+              role="status"
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${
+                feedback.ok
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : 'bg-amber-50 text-amber-800'
+              }`}
+            >
+              <span>{feedback.message}</span>
+              {feedback.requiresAuth && (
+                <>
+                  {' '}
+                  <Link to="/login" className="underline font-semibold hover:text-amber-950">
+                    Login
+                  </Link>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </article>

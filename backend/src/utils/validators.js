@@ -224,6 +224,44 @@ export function validateProductQuery(query) {
 }
 
 /**
+ * Extracts and validates cart add/update input.
+ * Ignores any client-supplied user IDs or prices.
+ * @param {Record<string, unknown>} body
+ * @param {{ requireProductId?: boolean, defaultQuantity?: number }} [options]
+ * @returns {{ productId?: string, quantity: number }}
+ */
+export function validateCartInput(body, options = {}) {
+  const { requireProductId = false, defaultQuantity } = options;
+  const result = {};
+
+  if (requireProductId) {
+    const productId = typeof body?.productId === 'string' ? body.productId.trim() : '';
+    if (!isValidObjectId(productId)) {
+      throw new AppError('Valid productId is required.', 400);
+    }
+    result.productId = productId;
+  }
+
+  const rawQty = body?.quantity;
+  if (rawQty === undefined && defaultQuantity !== undefined) {
+    result.quantity = defaultQuantity;
+    return result;
+  }
+
+  if (rawQty === undefined || rawQty === null || String(rawQty).trim() === '') {
+    throw new AppError('Quantity is required and must be a positive integer.', 400);
+  }
+
+  const quantity = Number(rawQty);
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    throw new AppError('Quantity must be a positive whole integer.', 400);
+  }
+
+  result.quantity = quantity;
+  return result;
+}
+
+/**
  * Returns a sanitized public representation of a user without password hash.
  * @param {object} user
  * @returns {{ _id: unknown, name: string, email: string, role: string, createdAt?: unknown, updatedAt?: unknown }}

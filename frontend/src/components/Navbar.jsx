@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import {
   Heart,
@@ -14,6 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
+import CartContext from '../context/CartContext.jsx';
+import WishlistContext from '../context/WishlistContext.jsx';
 
 const ROLE_BADGES = {
   admin: { label: 'Admin', className: 'bg-purple-50 text-purple-700 ring-purple-200' },
@@ -24,7 +26,7 @@ const ROLE_BADGES = {
 /**
  * Returns navigation links tailored to the authenticated user's role.
  * @param {string | undefined} role
- * @returns {Array<{ to: string, label: string, icon: React.ComponentType<{ className?: string }> }>}
+ * @returns {Array<{ to: string, label: string, icon: React.ComponentType<{ className?: string }>, badgeKey?: 'wishlist' | 'cart' }>}
  */
 export function getRoleNavigationLinks(role) {
   const baseLinks = [{ to: '/products', label: 'Products', icon: Package }];
@@ -49,8 +51,8 @@ export function getRoleNavigationLinks(role) {
   if (role === 'user') {
     return [
       ...baseLinks,
-      { to: '/wishlist', label: 'Wishlist', icon: Heart },
-      { to: '/cart', label: 'Cart', icon: ShoppingCart },
+      { to: '/wishlist', label: 'Wishlist', icon: Heart, badgeKey: 'wishlist' },
+      { to: '/cart', label: 'Cart', icon: ShoppingCart, badgeKey: 'cart' },
       { to: '/orders', label: 'My Orders', icon: ShoppingBag },
     ];
   }
@@ -59,11 +61,22 @@ export function getRoleNavigationLinks(role) {
 }
 
 /**
- * Responsive role-aware navigation header with desktop bar and mobile drawer.
+ * Responsive role-aware navigation header with desktop bar, live wishlist/cart
+ * counts, and mobile drawer.
  */
 export default function Navbar() {
   const { user, isAuthenticated, logout } = useAuth();
+  const wishlistCtx = useContext(WishlistContext);
+  const cartCtx = useContext(CartContext);
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const wishlistCount = wishlistCtx?.count ?? 0;
+  const cartCount = cartCtx?.totalItems ?? 0;
+
+  const badgeCounts = {
+    wishlist: wishlistCount,
+    cart: cartCount,
+  };
 
   const navLinks = getRoleNavigationLinks(isAuthenticated ? user?.role : undefined);
   const roleBadge = user?.role ? ROLE_BADGES[user.role] || ROLE_BADGES.user : null;
@@ -74,6 +87,19 @@ export default function Navbar() {
         ? 'bg-indigo-50 text-indigo-700'
         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
     }`;
+
+  function renderNavBadge(badgeKey) {
+    if (!badgeKey) return null;
+    const count = badgeCounts[badgeKey] ?? 0;
+    return (
+      <span
+        data-testid={`${badgeKey}-count`}
+        className="ml-0.5 inline-flex min-w-5 items-center justify-center rounded-full bg-indigo-100 px-1.5 py-0.5 text-xs font-semibold text-indigo-700"
+      >
+        {count}
+      </span>
+    );
+  }
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
@@ -96,6 +122,7 @@ export default function Navbar() {
               <NavLink key={item.to} to={item.to} className={linkClassName}>
                 <Icon className="h-4 w-4" aria-hidden="true" />
                 <span>{item.label}</span>
+                {renderNavBadge(item.badgeKey)}
               </NavLink>
             );
           })}
@@ -179,6 +206,7 @@ export default function Navbar() {
                 >
                   <Icon className="h-4 w-4" aria-hidden="true" />
                   <span>{item.label}</span>
+                  {renderNavBadge(item.badgeKey)}
                 </NavLink>
               );
             })}
