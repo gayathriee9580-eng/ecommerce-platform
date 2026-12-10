@@ -14,6 +14,15 @@ export function isValidObjectId(id) {
 }
 
 /**
+ * Escapes special RegExp characters in user-supplied search strings.
+ * @param {string} value
+ * @returns {string}
+ */
+export function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
  * Extracts and validates registration input. Ignores any role or extra fields.
  * @param {Record<string, unknown>} body
  * @returns {{ name: string, email: string, password: string }}
@@ -65,6 +74,153 @@ export function validateRoleInput(body) {
   }
 
   return role;
+}
+
+/**
+ * Parses and validates a product price (> 0).
+ * @param {unknown} rawPrice
+ * @returns {number}
+ */
+function parseValidPrice(rawPrice) {
+  if (rawPrice === undefined || rawPrice === null || String(rawPrice).trim() === '') {
+    throw new AppError('Product price is required and must be greater than zero.', 400);
+  }
+  const price = Number(rawPrice);
+  if (!Number.isFinite(price) || price <= 0) {
+    throw new AppError('Product price must be a valid number greater than zero.', 400);
+  }
+  return Math.round(price * 100) / 100;
+}
+
+/**
+ * Parses and validates a product stock count (non-negative integer).
+ * @param {unknown} rawStock
+ * @returns {number}
+ */
+function parseValidStock(rawStock) {
+  if (rawStock === undefined || rawStock === null || String(rawStock).trim() === '') {
+    throw new AppError('Product stock must be a non-negative integer.', 400);
+  }
+  const stock = Number(rawStock);
+  if (!Number.isInteger(stock) || stock < 0) {
+    throw new AppError('Product stock must be a non-negative whole integer.', 400);
+  }
+  return stock;
+}
+
+/**
+ * Extracts and validates product creation fields. Ignores seller/imageUrl/extra fields.
+ * @param {Record<string, unknown>} body
+ * @returns {{ name: string, description: string, price: number, category: string, stock: number }}
+ */
+export function validateCreateProductInput(body) {
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  const description = typeof body?.description === 'string' ? body.description.trim() : '';
+  const category = typeof body?.category === 'string' ? body.category.trim() : '';
+
+  if (name.length < 2 || name.length > 140) {
+    throw new AppError('Product name must be between 2 and 140 characters.', 400);
+  }
+  if (description.length < 5 || description.length > 4000) {
+    throw new AppError('Product description must be between 5 and 4000 characters.', 400);
+  }
+  if (category.length < 2 || category.length > 60) {
+    throw new AppError('Product category must be between 2 and 60 characters.', 400);
+  }
+
+  const price = parseValidPrice(body?.price);
+  const stock =
+    body?.stock === undefined || String(body.stock).trim() === ''
+      ? 0
+      : parseValidStock(body.stock);
+
+  return { name, description, price, category, stock };
+}
+
+/**
+ * Extracts and validates partial product update fields. Ignores seller/ownership fields.
+ * @param {Record<string, unknown>} body
+ * @returns {Record<string, unknown>}
+ */
+export function validateUpdateProductInput(body) {
+  const updates = {};
+
+  if (body?.name !== undefined) {
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (name.length < 2 || name.length > 140) {
+      throw new AppError('Product name must be between 2 and 140 characters.', 400);
+    }
+    updates.name = name;
+  }
+
+  if (body?.description !== undefined) {
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    if (description.length < 5 || description.length > 4000) {
+      throw new AppError('Product description must be between 5 and 4000 characters.', 400);
+    }
+    updates.description = description;
+  }
+
+  if (body?.category !== undefined) {
+    const category = typeof body.category === 'string' ? body.category.trim() : '';
+    if (category.length < 2 || category.length > 60) {
+      throw new AppError('Product category must be between 2 and 60 characters.', 400);
+    }
+    updates.category = category;
+  }
+
+  if (body?.price !== undefined) {
+    updates.price = parseValidPrice(body.price);
+  }
+
+  if (body?.stock !== undefined) {
+    updates.stock = parseValidStock(body.stock);
+  }
+
+  return updates;
+}
+
+/**
+ * Validates and parses query parameters for product listing.
+ * @param {Record<string, unknown>} query
+ * @returns {{ keyword: string, category: string, minPrice: number | undefined, maxPrice: number | undefined, page: number, limit: number }}
+ */
+export function validateProductQuery(query) {
+  const rawKeyword = query?.keyword ?? query?.search;
+  const keyword = typeof rawKeyword === 'string' ? rawKeyword.trim() : '';
+  const category = typeof query?.category === 'string' ? query.category.trim() : '';
+
+  let minPrice;
+  if (query?.minPrice !== undefined && String(query.minPrice).trim() !== '') {
+    minPrice = Number(query.minPrice);
+    if (!Number.isFinite(minPrice) || minPrice < 0) {
+      throw new AppError('minPrice must be a non-negative number.', 400);
+    }
+  }
+
+  let maxPrice;
+  if (query?.maxPrice !== undefined && String(query.maxPrice).trim() !== '') {
+    maxPrice = Number(query.maxPrice);
+    if (!Number.isFinite(maxPrice) || maxPrice < 0) {
+      throw new AppError('maxPrice must be a non-negative number.', 400);
+    }
+  }
+
+  if (minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice) {
+    throw new AppError('minPrice cannot be greater than maxPrice.', 400);
+  }
+
+  const page = query?.page !== undefined ? Number(query.page) : 1;
+  if (!Number.isInteger(page) || page < 1) {
+    throw new AppError('page must be a positive integer.', 400);
+  }
+
+  const limit = query?.limit !== undefined ? Number(query.limit) : 12;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new AppError('limit must be an integer between 1 and 100.', 400);
+  }
+
+  return { keyword, category, minPrice, maxPrice, page, limit };
 }
 
 /**
