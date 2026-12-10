@@ -3,6 +3,7 @@ import Product from './Product.js';
 import Cart from './Cart.js';
 import Wishlist from './Wishlist.js';
 import Order, { ORDER_STATUSES, PAYMENT_STATUSES } from './Order.js';
+import PaymentOrder, { PAYMENT_INTENT_STATUSES } from './PaymentOrder.js';
 
 export {
   User,
@@ -13,4 +14,6 @@ export {
   Order,
   ORDER_STATUSES,
   PAYMENT_STATUSES,
+  PaymentOrder,
+  PAYMENT_INTENT_STATUSES,
 };

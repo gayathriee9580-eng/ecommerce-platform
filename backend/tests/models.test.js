@@ -13,6 +13,16 @@ import { getDatabaseStatus, sanitizeDatabaseError } from '../src/config/db.js';
 
 const makeObjectId = () => new mongoose.Types.ObjectId();
 
+async function getValidationError(doc) {
+  try {
+    await doc.validate();
+    assert.fail('Expected Mongoose validation error');
+  } catch (err) {
+    assert.equal(err.name, 'ValidationError');
+    return err;
+  }
+}
+
 test('all Mongoose models can be imported individually and from index.js', () => {
   assert.equal(modelsIndex.User, User);
   assert.equal(modelsIndex.Product, Product);
@@ -55,20 +65,20 @@ test('User schema validates required fields, email format, role enum, and unique
   assert.equal(await validUser.comparePassword('WrongPassword'), false);
 
   // Missing required fields
-  const missingUser = new User({});
-  const missingErr = missingUser.validateSync();
+  const missingErr = await getValidationError(new User({}));
   assert.ok(missingErr.errors.name);
   assert.ok(missingErr.errors.email);
   assert.ok(missingErr.errors.password);
 
   // Invalid email, short password, invalid role
-  const invalidUser = new User({
-    name: 'A',
-    email: 'not-an-email',
-    password: '123',
-    role: 'superadmin',
-  });
-  const invalidErr = invalidUser.validateSync();
+  const invalidErr = await getValidationError(
+    new User({
+      name: 'A',
+      email: 'not-an-email',
+      password: '123',
+      role: 'superadmin',
+    })
+  );
   assert.ok(invalidErr.errors.name);
   assert.ok(invalidErr.errors.email);
   assert.ok(invalidErr.errors.password);
@@ -91,8 +101,7 @@ test('Product schema validates required fields, price, stock integer, URL, and s
   assert.equal(validProduct.seller.toString(), sellerId.toString());
 
   // Missing required fields
-  const emptyProduct = new Product({});
-  const missingErr = emptyProduct.validateSync();
+  const missingErr = await getValidationError(new Product({}));
   assert.ok(missingErr.errors.name);
   assert.ok(missingErr.errors.description);
   assert.ok(missingErr.errors.price);
@@ -101,31 +110,34 @@ test('Product schema validates required fields, price, stock integer, URL, and s
   assert.ok(missingErr.errors.seller);
 
   // Invalid values
-  const invalidProduct = new Product({
-    name: 'Test Item',
-    description: 'Valid description text',
-    price: -10,
-    category: 'Tech',
-    imageUrl: '/uploads/local.png',
-    stock: 2.5,
-    seller: sellerId,
-  });
-  const invalidErr = invalidProduct.validateSync();
+  const invalidErr = await getValidationError(
+    new Product({
+      name: 'Test Item',
+      description: 'Valid description text',
+      price: -10,
+      category: 'Tech',
+      imageUrl: '/uploads/local.png',
+      stock: 2.5,
+      seller: sellerId,
+    })
+  );
   assert.ok(invalidErr.errors.price);
   assert.ok(invalidErr.errors.imageUrl);
   assert.ok(invalidErr.errors.stock);
 
   // Negative stock
-  const negativeStock = new Product({
-    name: 'Test Item',
-    description: 'Valid description text',
-    price: 19.99,
-    category: 'Tech',
-    imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/item.jpg',
-    stock: -1,
-    seller: sellerId,
-  });
-  assert.ok(negativeStock.validateSync().errors.stock);
+  const negativeStockErr = await getValidationError(
+    new Product({
+      name: 'Test Item',
+      description: 'Valid description text',
+      price: 19.99,
+      category: 'Tech',
+      imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/item.jpg',
+      stock: -1,
+      seller: sellerId,
+    })
+  );
+  assert.ok(negativeStockErr.errors.stock);
 
   const productIndexes = Product.schema.indexes().map(([fields]) => fields);
   assert.ok(productIndexes.some((f) => f.seller === 1));
@@ -146,23 +158,26 @@ test('Cart schema enforces positive integer quantities, required refs, and no du
 
   // Reject zero, negative, and fractional quantities
   for (const badQty of [0, -1, 1.5]) {
-    const badCart = new Cart({
-      user: userId,
-      products: [{ product: productId, quantity: badQty }],
-    });
-    const err = badCart.validateSync();
+    const err = await getValidationError(
+      new Cart({
+        user: userId,
+        products: [{ product: productId, quantity: badQty }],
+      })
+    );
     assert.ok(err.errors['products.0.quantity'], `Expected validation error for quantity=${badQty}`);
   }
 
   // Reject duplicate product entries in the same cart
-  const dupCart = new Cart({
-    user: userId,
-    products: [
-      { product: productId, quantity: 1 },
-      { product: productId, quantity: 2 },
-    ],
-  });
-  assert.ok(dupCart.validateSync().errors.products);
+  const dupErr = await getValidationError(
+    new Cart({
+      user: userId,
+      products: [
+        { product: productId, quantity: 1 },
+        { product: productId, quantity: 2 },
+      ],
+    })
+  );
+  assert.ok(dupErr.errors.products);
 });
 
 test('Wishlist schema enforces user ref and prevents duplicate product entries', async () => {
@@ -177,16 +192,17 @@ test('Wishlist schema enforces user ref and prevents duplicate product entries',
   await validWishlist.validate();
   assert.equal(Wishlist.schema.path('user').options.unique, true);
 
-  const dupWishlist = new Wishlist({
-    user: userId,
-    products: [productA, productA],
-  });
-  const dupErr = dupWishlist.validateSync();
+  const dupErr = await getValidationError(
+    new Wishlist({
+      user: userId,
+      products: [productA, productA],
+    })
+  );
   assert.ok(dupErr.errors.products);
   assert.match(dupErr.errors.products.message, /duplicate/i);
 
-  const missingUserWishlist = new Wishlist({ products: [productA] });
-  assert.ok(missingUserWishlist.validateSync().errors.user);
+  const missingUserErr = await getValidationError(new Wishlist({ products: [productA] }));
+  assert.ok(missingUserErr.errors.user);
 });
 
 test('Order schema enforces item snapshots, Razorpay IDs, valid statuses, and unique payment indexes', async () => {
@@ -217,8 +233,7 @@ test('Order schema enforces item snapshots, Razorpay IDs, valid statuses, and un
   assert.equal(Order.schema.path('razorpayPaymentId').options.unique, true);
 
   // Missing required fields & empty items
-  const emptyOrder = new Order({ items: [] });
-  const missingErr = emptyOrder.validateSync();
+  const missingErr = await getValidationError(new Order({ items: [] }));
   assert.ok(missingErr.errors.user);
   assert.ok(missingErr.errors.items);
   assert.ok(missingErr.errors.totalAmount);
@@ -226,23 +241,24 @@ test('Order schema enforces item snapshots, Razorpay IDs, valid statuses, and un
   assert.ok(missingErr.errors.razorpayPaymentId);
 
   // Invalid item quantity, price, and status enums
-  const invalidOrder = new Order({
-    user: userId,
-    items: [
-      {
-        product: productId,
-        seller: sellerId,
-        quantity: 0,
-        price: 0,
-      },
-    ],
-    totalAmount: -5,
-    razorpayOrderId: 'order_Test999',
-    razorpayPaymentId: 'pay_Test999',
-    paymentStatus: 'unknown',
-    orderStatus: 'lost',
-  });
-  const invalidErr = invalidOrder.validateSync();
+  const invalidErr = await getValidationError(
+    new Order({
+      user: userId,
+      items: [
+        {
+          product: productId,
+          seller: sellerId,
+          quantity: 0,
+          price: 0,
+        },
+      ],
+      totalAmount: -5,
+      razorpayOrderId: 'order_Test999',
+      razorpayPaymentId: 'pay_Test999',
+      paymentStatus: 'unknown',
+      orderStatus: 'lost',
+    })
+  );
   assert.ok(invalidErr.errors['items.0.quantity']);
   assert.ok(invalidErr.errors['items.0.price']);
   assert.ok(invalidErr.errors.totalAmount);
