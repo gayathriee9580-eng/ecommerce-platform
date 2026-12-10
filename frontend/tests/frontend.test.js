@@ -16,6 +16,8 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
   let productService;
   let wishlistService;
   let cartService;
+  let paymentService;
+  let razorpayUtils;
   let formatters;
   let AuthContext;
   let WishlistContext;
@@ -57,6 +59,8 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
     productService = await vite.ssrLoadModule('/src/services/productService.js');
     wishlistService = await vite.ssrLoadModule('/src/services/wishlistService.js');
     cartService = await vite.ssrLoadModule('/src/services/cartService.js');
+    paymentService = await vite.ssrLoadModule('/src/services/paymentService.js');
+    razorpayUtils = await vite.ssrLoadModule('/src/utils/razorpay.js');
     formatters = await vite.ssrLoadModule('/src/utils/formatters.js');
 
     AuthContext = (await vite.ssrLoadModule('/src/context/AuthContext.jsx')).default;
@@ -430,5 +434,188 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
     assert.match(renderToStaticMarkup(React.createElement(LoadingState)), /role="status"/);
     assert.match(renderToStaticMarkup(React.createElement(ErrorState, { message: 'Err' })), /Err/);
     assert.match(renderToStaticMarkup(React.createElement(EmptyState)), /No products found/);
+    assert.match(popCart, /Pay .*5,997/);
+    assert.match(popCart, /Secured by Razorpay Test Mode/);
+  });
+
+  test('Razorpay script loader and checkout flow handle loading, verification success, failure, and dismissal', async () => {
+    const api = apiModule.default;
+    const origPost = api.post;
+    const postCalls = [];
+
+    api.post = async (url, body) => {
+      postCalls.push([url, body]);
+      if (url === '/payments/razorpay/order') {
+        return {
+          data: {
+            data: {
+              razorpayOrderId: 'order_test_1',
+              amount: 199900,
+              amountInInr: 1999,
+              currency: 'INR',
+              keyId: 'rzp_test_demo',
+            },
+          },
+        };
+      }
+      return {
+        data: {
+          data: {
+            order: { _id: 'ord_1', razorpayPaymentId: 'pay_test_1', totalAmount: 1999 },
+          },
+        },
+      };
+    };
+
+    try {
+      const orderRes = await paymentService.createRazorpayOrder();
+      assert.equal(orderRes.razorpayOrderId, 'order_test_1');
+      await paymentService.verifyRazorpayPayment({
+        razorpay_order_id: 'order_test_1',
+        razorpay_payment_id: 'pay_test_1',
+        razorpay_signature: 'sig_1',
+      });
+      assert.equal(postCalls[0][0], '/payments/razorpay/order');
+      assert.equal(postCalls[1][0], '/payments/razorpay/verify');
+    } finally {
+      api.post = origPost;
+    }
+
+    // Script loader attaches script tag and resolves true on load
+    razorpayUtils.resetRazorpayScriptLoader();
+    const listeners = {};
+    const appendedScripts = [];
+    const fakeDoc = {
+      querySelector: () => null,
+      createElement: () => ({
+        addEventListener: (event, cb) => {
+          listeners[event] = cb;
+        },
+      }),
+      body: {
+        appendChild: (node) => appendedScripts.push(node),
+      },
+    };
+    const loadPromise = razorpayUtils.loadRazorpayScript(fakeDoc);
+    assert.equal(appendedScripts.length, 1);
+    assert.equal(appendedScripts[0].src, razorpayUtils.RAZORPAY_CHECKOUT_SCRIPT_URL);
+    listeners.load();
+    assert.equal(await loadPromise, true);
+
+    // Checkout success flow triggers preparing -> checkout_open -> verifying -> verified
+    const phases = [];
+    let verifyCalled = 0;
+    const successOutcome = await paymentService.runRazorpayCheckout({
+      user: { name: 'Buyer', email: 'buyer@example.com' },
+      loadScript: async () => true,
+      createOrder: async () => ({
+        razorpayOrderId: 'order_ok',
+        amount: 50000,
+        currency: 'INR',
+        keyId: 'rzp_test_123',
+      }),
+      verifyPayment: async (payload) => {
+        verifyCalled += 1;
+        assert.equal(payload.razorpay_order_id, 'order_ok');
+        return { order: { _id: 'ord_ok', razorpayPaymentId: 'pay_ok', totalAmount: 500 } };
+      },
+      getRazorpayCtor: () =>
+        class MockRazorpay {
+          constructor(opts) {
+            this.opts = opts;
+          }
+          on() {}
+          open() {
+            this.opts.handler({
+              razorpay_order_id: 'order_ok',
+              razorpay_payment_id: 'pay_ok',
+              razorpay_signature: 'sig_ok',
+            });
+          }
+        },
+      onPhaseChange: (p) => phases.push(p),
+    });
+    assert.equal(successOutcome.ok, true);
+    assert.equal(verifyCalled, 1);
+    assert.deepEqual(phases, ['preparing', 'checkout_open', 'verifying']);
+
+    // Verification failure does not report success
+    const verifyFailOutcome = await paymentService.runRazorpayCheckout({
+      loadScript: async () => true,
+      createOrder: async () => ({
+        razorpayOrderId: 'order_fail',
+        amount: 50000,
+        currency: 'INR',
+        keyId: 'rzp_test_123',
+      }),
+      verifyPayment: async () => {
+        throw new Error('Signature verification failed');
+      },
+      getRazorpayCtor: () =>
+        class MockRazorpay {
+          constructor(opts) {
+            this.opts = opts;
+          }
+          on() {}
+          open() {
+            this.opts.handler({
+              razorpay_order_id: 'order_fail',
+              razorpay_payment_id: 'pay_bad',
+              razorpay_signature: 'sig_bad',
+            });
+          }
+        },
+    });
+    assert.equal(verifyFailOutcome.ok, false);
+    assert.match(verifyFailOutcome.message, /Signature verification failed/);
+
+    // Dismissal & payment.failed events settle cleanly as non-success
+    const dismissOutcome = await paymentService.runRazorpayCheckout({
+      loadScript: async () => true,
+      createOrder: async () => ({
+        razorpayOrderId: 'order_dismiss',
+        amount: 50000,
+        currency: 'INR',
+        keyId: 'rzp_test_123',
+      }),
+      getRazorpayCtor: () =>
+        class MockRazorpay {
+          constructor(opts) {
+            this.opts = opts;
+          }
+          on() {}
+          open() {
+            this.opts.modal.ondismiss();
+          }
+        },
+    });
+    assert.equal(dismissOutcome.ok, false);
+    assert.equal(dismissOutcome.dismissed, true);
+
+    const failEventOutcome = await paymentService.runRazorpayCheckout({
+      loadScript: async () => true,
+      createOrder: async () => ({
+        razorpayOrderId: 'order_evt_fail',
+        amount: 50000,
+        currency: 'INR',
+        keyId: 'rzp_test_123',
+      }),
+      getRazorpayCtor: () =>
+        class MockRazorpay {
+          constructor(opts) {
+            this.opts = opts;
+            this.events = {};
+          }
+          on(evt, cb) {
+            this.events[evt] = cb;
+          }
+          open() {
+            this.events['payment.failed']({ error: { description: 'Bank declined' } });
+          }
+        },
+    });
+    assert.equal(failEventOutcome.ok, false);
+    assert.equal(failEventOutcome.failed, true);
+    assert.match(failEventOutcome.message, /Bank declined/);
   });
 });

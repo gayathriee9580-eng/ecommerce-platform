@@ -1,20 +1,21 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ImageOff, Minus, Plus, ShoppingCart, Trash2 } from 'lucide-react';
+import { CheckCircle2, CreditCard, ImageOff, Minus, Plus, ShieldCheck, ShoppingCart, Trash2 } from 'lucide-react';
 import AuthPromptCard from '../components/AuthPromptCard.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import ErrorState from '../components/ErrorState.jsx';
 import LoadingState from '../components/LoadingState.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useCart } from '../context/CartContext.jsx';
+import { runRazorpayCheckout } from '../services/paymentService.js';
 import { formatCurrency } from '../utils/formatters.js';
 
 /**
  * Displays the authenticated user's persisted shopping cart with quantity
- * controls, stock limit enforcement, item removal, and server-calculated totals.
+ * controls, stock limit enforcement, server-calculated totals, and Razorpay Test Mode checkout.
  */
 export default function CartPage() {
-  const { isAuthenticated, loading: authLoading } = useAuth();
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const {
     items,
     totalItems,
@@ -31,6 +32,8 @@ export default function CartPage() {
 
   const [feedback, setFeedback] = useState(null);
   const [failedImages, setFailedImages] = useState({});
+  const [checkoutPhase, setCheckoutPhase] = useState('idle');
+  const [confirmedOrder, setConfirmedOrder] = useState(null);
 
   if (authLoading) {
     return <LoadingState count={3} message="Checking session..." />;
@@ -44,6 +47,11 @@ export default function CartPage() {
       />
     );
   }
+
+  const isCheckoutBusy =
+    checkoutPhase === 'preparing' ||
+    checkoutPhase === 'checkout_open' ||
+    checkoutPhase === 'verifying';
 
   async function handleQuantityChange(productId, nextQty) {
     const result = await updateQuantity(productId, nextQty);
@@ -66,6 +74,37 @@ export default function CartPage() {
     }
   }
 
+  async function handleCheckout() {
+    if (isCheckoutBusy || clearing || items.length === 0) return;
+
+    setFeedback(null);
+    setConfirmedOrder(null);
+
+    const result = await runRazorpayCheckout({
+      user,
+      onPhaseChange: (phase) => setCheckoutPhase(phase),
+    });
+
+    setCheckoutPhase('idle');
+
+    if (result.ok) {
+      setConfirmedOrder(result.order);
+      setFeedback({ ok: true, message: result.message });
+      await refreshCart();
+    } else {
+      setFeedback({ ok: false, message: result.message });
+    }
+  }
+
+  const checkoutButtonLabel =
+    checkoutPhase === 'preparing'
+      ? 'Preparing Checkout...'
+      : checkoutPhase === 'verifying'
+        ? 'Verifying Payment...'
+        : checkoutPhase === 'checkout_open'
+          ? 'Checkout Open...'
+          : `Pay ${formatCurrency(totalAmount)}`;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -87,7 +126,29 @@ export default function CartPage() {
         </Link>
       </div>
 
-      {feedback && (
+      {confirmedOrder && (
+        <div
+          role="status"
+          className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-900 shadow-xs"
+        >
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
+            <div className="space-y-1 text-sm">
+              <p className="font-semibold">Order placed and payment verified!</p>
+              <p>
+                Order ID: <span className="font-mono font-medium">{confirmedOrder._id}</span>
+              </p>
+              <p>
+                Payment ID:{' '}
+                <span className="font-mono font-medium">{confirmedOrder.razorpayPaymentId}</span> —
+                Total paid: <span className="font-semibold">{formatCurrency(confirmedOrder.totalAmount)}</span>
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {feedback && !confirmedOrder && (
         <div
           role="status"
           className={`rounded-xl border px-4 py-3 text-sm font-medium ${
@@ -110,7 +171,7 @@ export default function CartPage() {
         />
       )}
 
-      {!loading && !error && items.length === 0 && (
+      {!loading && !error && items.length === 0 && !confirmedOrder && (
         <EmptyState
           title="Your shopping cart is empty"
           message="Explore the catalog and add products to your cart."
@@ -122,7 +183,7 @@ export default function CartPage() {
           <div className="space-y-4 lg:col-span-2">
             {items.map((entry) => {
               const { product, quantity, itemTotal } = entry;
-              const isPending = Boolean(pendingIds[product._id] || clearing);
+              const isPending = Boolean(pendingIds[product._id] || clearing || isCheckoutBusy);
               const atMinQty = quantity <= 1;
               const atMaxStock = quantity >= Number(product.stock);
               const showImg = Boolean(product.imageUrl) && !failedImages[product._id];
@@ -229,7 +290,7 @@ export default function CartPage() {
                 <dd className="font-semibold text-slate-900">{totalItems}</dd>
               </div>
               <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-base font-bold text-slate-900">
-                <dt>Cart Total</dt>
+                <dt>Cart Total (INR)</dt>
                 <dd>{formatCurrency(totalAmount)}</dd>
               </div>
             </dl>
@@ -237,8 +298,23 @@ export default function CartPage() {
             <div className="mt-6 space-y-3">
               <button
                 type="button"
+                onClick={handleCheckout}
+                disabled={isCheckoutBusy || clearing}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <CreditCard className="h-4 w-4" aria-hidden="true" />
+                {checkoutButtonLabel}
+              </button>
+
+              <p className="flex items-center justify-center gap-1.5 text-xs text-slate-500">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                Secured by Razorpay Test Mode
+              </p>
+
+              <button
+                type="button"
                 onClick={handleClearCart}
-                disabled={clearing}
+                disabled={clearing || isCheckoutBusy}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-medium text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />

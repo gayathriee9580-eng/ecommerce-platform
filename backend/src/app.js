@@ -4,6 +4,7 @@ import { env } from './config/env.js';
 import authRoutes from './routes/authRoutes.js';
 import cartRoutes from './routes/cartRoutes.js';
 import healthRoutes from './routes/healthRoutes.js';
+import paymentRoutes from './routes/paymentRoutes.js';
 import productRoutes from './routes/productRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import wishlistRoutes from './routes/wishlistRoutes.js';
@@ -30,6 +31,7 @@ export function createApp() {
   app.use('/api/products', productRoutes);
   app.use('/api/wishlist', wishlistRoutes);
   app.use('/api/cart', cartRoutes);
+  app.use('/api/payments', paymentRoutes);
   app.use('/api/users', userRoutes);
 
   app.use(notFound);

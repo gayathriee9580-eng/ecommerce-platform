@@ -262,6 +262,30 @@ export function validateCartInput(body, options = {}) {
 }
 
 /**
+ * Extracts and validates Razorpay payment verification payload.
+ * @param {Record<string, unknown>} body
+ * @returns {{ razorpayOrderId: string, razorpayPaymentId: string, razorpaySignature: string }}
+ */
+export function validateRazorpayVerifyInput(body) {
+  const rawOrderId = body?.razorpay_order_id ?? body?.razorpayOrderId;
+  const rawPaymentId = body?.razorpay_payment_id ?? body?.razorpayPaymentId;
+  const rawSignature = body?.razorpay_signature ?? body?.razorpaySignature;
+
+  const razorpayOrderId = typeof rawOrderId === 'string' ? rawOrderId.trim() : '';
+  const razorpayPaymentId = typeof rawPaymentId === 'string' ? rawPaymentId.trim() : '';
+  const razorpaySignature = typeof rawSignature === 'string' ? rawSignature.trim() : '';
+
+  if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+    throw new AppError(
+      'razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.',
+      400
+    );
+  }
+
+  return { razorpayOrderId, razorpayPaymentId, razorpaySignature };
+}
+
+/**
  * Returns a sanitized public representation of a user without password hash.
  * @param {object} user
  * @returns {{ _id: unknown, name: string, email: string, role: string, createdAt?: unknown, updatedAt?: unknown }}
