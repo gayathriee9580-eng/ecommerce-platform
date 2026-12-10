@@ -1,7 +1,9 @@
 import express from 'express';
 import cors from 'cors';
 import { env } from './config/env.js';
+import authRoutes from './routes/authRoutes.js';
 import healthRoutes from './routes/healthRoutes.js';
+import userRoutes from './routes/userRoutes.js';
 import { errorHandler, notFound } from './middleware/errorMiddleware.js';
 
 /**
@@ -21,6 +23,8 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true }));
 
   app.use('/api/health', healthRoutes);
+  app.use('/api/auth', authRoutes);
+  app.use('/api/users', userRoutes);
 
   app.use(notFound);
   app.use(errorHandler);
