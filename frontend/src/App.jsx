@@ -8,6 +8,7 @@ import AdminDashboardPage from './pages/AdminDashboardPage.jsx';
 import CartPage from './pages/CartPage.jsx';
 import HomePage from './pages/HomePage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
+import ManageProductsPage from './pages/ManageProductsPage.jsx';
 import MyOrdersPage from './pages/MyOrdersPage.jsx';
 import OrderDetailsPage from './pages/OrderDetailsPage.jsx';
 import ProductsPage from './pages/ProductsPage.jsx';
@@ -78,6 +79,14 @@ export default function App() {
                   element={
                     <ProtectedRoute allowedRoles={['sales']}>
                       <SalesDashboardPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/manage/products"
+                  element={
+                    <ProtectedRoute allowedRoles={['admin', 'sales']}>
+                      <ManageProductsPage />
                     </ProtectedRoute>
                   }
                 />

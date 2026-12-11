@@ -114,6 +114,10 @@ function createInMemoryStores() {
   }
 
   function matchesFilter(doc, filter = {}) {
+    if (filter.seller && doc.seller.toString() !== String(filter.seller)) {
+      return false;
+    }
+
     if (filter.$or) {
       const anyMatch = filter.$or.some((clause) => {
         const [key, pattern] = Object.entries(clause)[0];
@@ -837,5 +841,48 @@ describe('Product CRUD & Cloudinary Image Upload API', () => {
     assert.equal(stored.name, 'Existing Product');
     assert.equal(stored.imageUrl, existingUrl);
     assert.equal(deletedUrls.length, 0);
+  });
+
+  test('22. Public listing supports ?seller= filtering and rejects invalid seller ObjectId', async () => {
+    const sellerA = await stores.seedUser({
+      name: 'Seller Alpha',
+      email: 'selleralpha@example.com',
+      password: 'Password123',
+      role: 'sales',
+    });
+    const sellerB = await stores.seedUser({
+      name: 'Seller Beta',
+      email: 'sellerbeta@example.com',
+      password: 'Password123',
+      role: 'sales',
+    });
+
+    stores.seedProduct({
+      name: 'Alpha Item',
+      description: 'Owned by Seller Alpha',
+      price: 120,
+      category: 'Audio',
+      imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/alpha.jpg',
+      stock: 5,
+      seller: sellerA._id,
+    });
+    stores.seedProduct({
+      name: 'Beta Item',
+      description: 'Owned by Seller Beta',
+      price: 220,
+      category: 'Audio',
+      imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/beta.jpg',
+      stock: 5,
+      seller: sellerB._id,
+    });
+
+    const filteredRes = await fetch(`${baseUrl}/api/products?seller=${sellerA._id}`);
+    const filteredBody = await filteredRes.json();
+    assert.equal(filteredRes.status, 200);
+    assert.equal(filteredBody.count, 1);
+    assert.equal(filteredBody.data.products[0].name, 'Alpha Item');
+
+    const invalidSellerRes = await fetch(`${baseUrl}/api/products?seller=not-an-id`);
+    assert.equal(invalidSellerRes.status, 400);
   });
 });

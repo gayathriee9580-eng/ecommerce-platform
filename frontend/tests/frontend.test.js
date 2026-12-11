@@ -43,6 +43,8 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
   let SalesDashboardPage;
   let LoginPage;
   let RegisterPage;
+  let ManageProductsPage;
+  let validateProductImageFile;
   let validatePriceRange;
 
   before(async () => {
@@ -102,6 +104,9 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
     SalesDashboardPage = (await vite.ssrLoadModule('/src/pages/SalesDashboardPage.jsx')).default;
     LoginPage = (await vite.ssrLoadModule('/src/pages/LoginPage.jsx')).default;
     RegisterPage = (await vite.ssrLoadModule('/src/pages/RegisterPage.jsx')).default;
+    const manageProductsMod = await vite.ssrLoadModule('/src/pages/ManageProductsPage.jsx');
+    ManageProductsPage = manageProductsMod.default;
+    validateProductImageFile = manageProductsMod.validateProductImageFile;
   });
 
   after(async () => {
@@ -803,5 +808,141 @@ describe('Frontend Products, Wishlist, Cart & Role-Aware Navigation', () => {
     // LoginPage and RegisterPage
     assert.match(renderWithProviders(React.createElement(LoginPage)), /Sign In/);
     assert.match(renderWithProviders(React.createElement(RegisterPage)), /Create Account/);
+  });
+
+  test('ManageProductsPage supports sales/admin product management, validation, and role protection', async () => {
+    const api = apiModule.default;
+    const origGet = api.get;
+    const origPost = api.post;
+    const origPatch = api.patch;
+    const origDelete = api.delete;
+    const calls = [];
+
+    api.get = async (url, config) => {
+      calls.push(['GET', url, config]);
+      return { data: { data: { products: [], pagination: { total: 0, page: 1, limit: 12, totalPages: 1 } } } };
+    };
+    api.post = async (url, body) => {
+      calls.push(['POST', url, body]);
+      return { data: { data: { product: { _id: 'new1', name: 'Speaker' } } } };
+    };
+    api.patch = async (url, body) => {
+      calls.push(['PATCH', url, body]);
+      return { data: { data: { product: { _id: 'p1', name: 'Updated' } } } };
+    };
+    api.delete = async (url) => {
+      calls.push(['DELETE', url]);
+      return { data: { success: true, message: 'Deleted' } };
+    };
+
+    try {
+      await productService.fetchProducts({ seller: 'seller_1', page: 1, limit: 12 });
+      const fd = new FormData();
+      fd.append('name', 'Speaker');
+      await productService.createProduct(fd);
+      await productService.updateProduct('p1', { price: 299 });
+      await productService.deleteProduct('p1');
+
+      assert.equal(calls[0][2].params.seller, 'seller_1');
+      assert.equal(calls[1][0], 'POST');
+      assert.equal(calls[1][1], '/products');
+      assert.equal(calls[2][0], 'PATCH');
+      assert.equal(calls[2][1], '/products/p1');
+      assert.equal(calls[3][0], 'DELETE');
+      assert.equal(calls[3][1], '/products/p1');
+    } finally {
+      api.get = origGet;
+      api.post = origPost;
+      api.patch = origPatch;
+      api.delete = origDelete;
+    }
+
+    // Client image file validation
+    assert.equal(validateProductImageFile({ type: 'image/png', size: 1024 }), '');
+    assert.match(
+      validateProductImageFile({ type: 'image/gif', size: 1024 }),
+      /JPEG, PNG, and WebP/i
+    );
+    assert.match(
+      validateProductImageFile({ type: 'image/jpeg', size: 6 * 1024 * 1024 }),
+      /5 MB/i
+    );
+
+    // Role guard blocks customer 'user' role from /manage/products
+    const userDenied = renderWithProviders(
+      React.createElement(
+        ProtectedRoute,
+        { allowedRoles: ['admin', 'sales'] },
+        React.createElement(ManageProductsPage)
+      ),
+      {
+        auth: {
+          user: { _id: 'u1', name: 'Buyer', role: 'user' },
+          token: 't',
+          loading: false,
+          isAuthenticated: true,
+          logout: () => {},
+        },
+      }
+    );
+    assert.match(userDenied, /Access Denied/);
+
+    const ownedProduct = {
+      _id: 'prod_sales_1',
+      name: 'Wireless Mini Speaker',
+      description: 'Compact portable speaker',
+      price: 100,
+      category: 'Audio',
+      stock: 10,
+      imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/speaker.png',
+      seller: { _id: 's1', name: 'Test Sales Person' },
+    };
+
+    // Sales view renders "My Products", create form, edit/delete actions, and hides seller badge
+    const salesHtml = renderWithProviders(
+      React.createElement(ManageProductsPage, {
+        initialData: {
+          formOpen: true,
+          products: [ownedProduct],
+          pagination: { total: 1, page: 1, limit: 12, totalPages: 1 },
+        },
+      }),
+      {
+        auth: {
+          user: { _id: 's1', name: 'Test Sales Person', role: 'sales' },
+          token: 't',
+          loading: false,
+          isAuthenticated: true,
+          logout: () => {},
+        },
+      }
+    );
+    assert.match(salesHtml, /My Products/);
+    assert.match(salesHtml, /Add New Product/);
+    assert.match(salesHtml, /Wireless Mini Speaker/);
+    assert.match(salesHtml, /Edit Wireless Mini Speaker/);
+    assert.match(salesHtml, /Delete Wireless Mini Speaker/);
+    assert.equal(salesHtml.includes('Seller: Test Sales Person'), false);
+
+    // Admin view renders "All Products" and seller attribution
+    const adminHtml = renderWithProviders(
+      React.createElement(ManageProductsPage, {
+        initialData: {
+          products: [ownedProduct],
+          pagination: { total: 1, page: 1, limit: 12, totalPages: 1 },
+        },
+      }),
+      {
+        auth: {
+          user: { _id: 'a1', name: 'Admin', role: 'admin' },
+          token: 't',
+          loading: false,
+          isAuthenticated: true,
+          logout: () => {},
+        },
+      }
+    );
+    assert.match(adminHtml, /All Products/);
+    assert.match(adminHtml, /Seller: Test Sales Person/);
   });
 });

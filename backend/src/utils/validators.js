@@ -221,7 +221,15 @@ export function validateProductQuery(query) {
     throw new AppError('limit must be an integer between 1 and 100.', 400);
   }
 
-  return { keyword, category, minPrice, maxPrice, page, limit };
+  let seller = '';
+  if (query?.seller !== undefined && String(query.seller).trim() !== '') {
+    seller = String(query.seller).trim();
+    if (!isValidObjectId(seller)) {
+      throw new AppError('seller filter must be a valid user identifier.', 400);
+    }
+  }
+
+  return { keyword, category, minPrice, maxPrice, page, limit, seller };
 }
 
 /**

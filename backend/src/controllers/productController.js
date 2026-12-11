@@ -32,9 +32,15 @@ function assertProductOwnership(product, user) {
  * pagination, and newest-first sorting.
  */
 export const getProducts = asyncHandler(async (req, res) => {
-  const { keyword, category, minPrice, maxPrice, page, limit } = validateProductQuery(req.query);
+  const { keyword, category, minPrice, maxPrice, page, limit, seller } = validateProductQuery(
+    req.query
+  );
 
   const filter = {};
+
+  if (seller) {
+    filter.seller = seller;
+  }
 
   if (keyword) {
     const regex = new RegExp(escapeRegex(keyword), 'i');

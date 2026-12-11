@@ -1,3 +1,4 @@
+import dns from 'node:dns';
 import mongoose from 'mongoose';
 import { env } from './env.js';
 
@@ -62,11 +63,13 @@ export function getDatabaseStatus() {
 
 /**
  * Connects to MongoDB Atlas using MONGO_URI from environment configuration.
+ * Retries once with public DNS servers if local SRV resolution fails.
  * Never logs connection URIs or credentials.
  * @returns {Promise<typeof mongoose | null>}
  */
 export async function connectDB() {
-  if (!env.mongoUri) {
+  const mongoUri = env.mongoUri;
+  if (!mongoUri) {
     console.warn('[DB] MONGO_URI is not set. Skipping MongoDB connection.');
     return null;
   }
@@ -74,17 +77,35 @@ export async function connectDB() {
   mongoose.set('strictQuery', true);
   registerConnectionListeners();
 
-  try {
-    const conn = await mongoose.connect(env.mongoUri, {
-      serverSelectionTimeoutMS: 5000,
-      socketTimeoutMS: 45000,
-      maxPoolSize: 10,
-    });
+  const connectOptions = {
+    serverSelectionTimeoutMS: 10000,
+    socketTimeoutMS: 45000,
+    maxPoolSize: 10,
+  };
 
+  try {
+    const conn = await mongoose.connect(mongoUri, connectOptions);
     console.log(`[DB] MongoDB Atlas connected (database: ${conn.connection.name || 'default'})`);
     return conn;
   } catch (error) {
     const safeMessage = sanitizeDatabaseError(error);
+    const isSrvLookupFailure =
+      mongoUri.startsWith('mongodb+srv://') &&
+      /querySrv|Server selection timed out/i.test(safeMessage);
+
+    if (isSrvLookupFailure) {
+      try {
+        dns.setServers(['8.8.8.8', '1.1.1.1']);
+        const retryConn = await mongoose.connect(mongoUri, connectOptions);
+        console.log(
+          `[DB] MongoDB Atlas connected (database: ${retryConn.connection.name || 'default'})`
+        );
+        return retryConn;
+      } catch (retryError) {
+        throw new Error(`MongoDB connection failed: ${sanitizeDatabaseError(retryError)}`);
+      }
+    }
+
     throw new Error(`MongoDB connection failed: ${safeMessage}`);
   }
 }
