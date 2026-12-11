@@ -278,6 +278,16 @@ test('database helpers redact embedded credentials and report unconfigured statu
   assert.equal(redacted.includes('dbuser'), false);
   assert.match(redacted, /mongodb\+srv:\/\/\*\*\*:\*\*\*@cluster0\.example\.mongodb\.net/);
 
-  const status = getDatabaseStatus();
-  assert.equal(status.status, 'not_configured');
+  const originalMongoUri = process.env.MONGO_URI;
+  delete process.env.MONGO_URI;
+  try {
+    const status = getDatabaseStatus();
+    assert.equal(status.status, 'not_configured');
+  } finally {
+    if (originalMongoUri === undefined) {
+      delete process.env.MONGO_URI;
+    } else {
+      process.env.MONGO_URI = originalMongoUri;
+    }
+  }
 });

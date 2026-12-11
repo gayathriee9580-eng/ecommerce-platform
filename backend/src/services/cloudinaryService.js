@@ -121,7 +121,10 @@ async function deleteImageByUrl(imageUrl) {
   }
 
   const client = getConfiguredCloudinary();
-  const result = await client.uploader.destroy(publicId, { resource_type: 'image' });
+  const result = await client.uploader.destroy(publicId, {
+    resource_type: 'image',
+    invalidate: true,
+  });
 
   return {
     deleted: result?.result === 'ok' || result?.result === 'not found',
